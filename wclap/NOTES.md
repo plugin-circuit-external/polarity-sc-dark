@@ -11,7 +11,8 @@ the original's `Cargo.lock`.
 
 Tried by script in the kit's test page, in Chromium, WebKit and Firefox: sliders by dragging, wheel, typing a value and double click, the
 three modes, Delta, Bypass, Match, curve matching, Clear, Freeze, the export of the IR (a download), the link in the title. In Chromium also
-saving, replacing and choosing curve presets, which are still in the menu after the editor was reopened. With the audio never started and with it
+saving, replacing and choosing curve presets, which are still in the menu after the editor was reopened,
+and changing the display's scale while the editor is open. With the audio never started and with it
 stopped: dragging, Bypass, Delta, presets, loading a state, reopening the editor. The editor looks like the original's picture,
 `Polarity-SC-Dark.png`, and the same in all three browsers.
 
@@ -26,7 +27,10 @@ and load in each other.
 - "Export IR" downloads `polarity-sc-dark-freeze-ir.wav` instead of asking for a place.
 - "Save" for a curve preset asks for a name in the editor. Names that a file can't have are refused, a taken one has to be confirmed.
 
-Not tested: the page in a native host, touch, pasting in Firefox, changing the display's scale while the editor is open.
+`process` doesn't allocate: counted in the module with the editor open, in the three modes, with moving parameters, changes of the FFT window, Freeze and
+both matches.
+
+Not tested: the page in a native host, touch, pasting in Firefox.
 
 ## What was changed
 
@@ -34,7 +38,9 @@ Not tested: the page in a native host, touch, pasting in Firefox, changing the d
 - `editor.rs`, `match_button.rs`, `match_curve_button.rs`: waiting for a result is one function, `poll()`. In a page it looks once per picture
   instead of sleeping in a thread. Freeze's IR arrives there later than the parameter, so the editor looks again when it does.
 - `editor.rs`, `export_ir_button.rs`, `curve_preset.rs`: a name dialog, a download and a folder in memory in place of the desktop's.
+- `match_curve.rs`: the fit at the end of curve matching allocated on the audio thread, in the original too. It uses a buffer made beforehand, the results are
+  identical to the bit (2873 random spectra).
 - New are this folder, `.github/workflows/wclap.yml` and a line in the README. The original's workflow, which would run on every push, and
   its texts are gone.
 
-Native builds are as before. NIH-plug, VIZIA, baseview and femtovg are patched by the kit when it builds, not here.
+Native builds are as before, but for `match_curve.rs`. NIH-plug, VIZIA, baseview and femtovg are patched by the kit when it builds, not here.

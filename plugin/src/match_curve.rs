@@ -166,6 +166,8 @@ impl MatchCurveRuntime {
 
 pub(crate) struct MatchCurveMeter {
     magnitude_sums: Vec<f64>,
+    /// For the fit at the end, which happens on the audio thread. Has room for all bins.
+    samples: Vec<FitSample>,
     spectrum_count: u64,
     measured_frames: u64,
     target_frames: u64,
@@ -175,6 +177,7 @@ impl MatchCurveMeter {
     pub(crate) fn new(max_num_bins: usize) -> Self {
         Self {
             magnitude_sums: vec![0.0; max_num_bins],
+            samples: Vec::with_capacity(max_num_bins),
             spectrum_count: 0,
             measured_frames: 0,
             target_frames: 0,
@@ -183,6 +186,8 @@ impl MatchCurveMeter {
 
     pub(crate) fn resize(&mut self, num_bins: usize) {
         self.magnitude_sums.resize(num_bins, 0.0);
+        self.samples.clear();
+        self.samples.reserve_exact(num_bins);
     }
 
     pub(crate) fn start(&mut self, sample_rate: f32) {
@@ -239,6 +244,7 @@ impl MatchCurveMeter {
             downwards_offset_db,
             fixed_center_frequency,
             fixed_slope,
+            &mut self.samples,
         ))
     }
 }
@@ -250,20 +256,22 @@ pub(crate) fn fit_average_curve_constrained(
     downwards_offset_db: f32,
     fixed_center_frequency: f32,
     fixed_slope: f32,
+    samples: &mut Vec<FitSample>,
 ) -> Option<MatchCurveFit> {
-    let samples = collect_fit_samples(
+    collect_fit_samples(
         ln_freqs,
         magnitude_sums,
         spectrum_count,
         downwards_offset_db,
+        samples,
     )?;
     let center_frequency = fixed_center_frequency.clamp(
         THRESHOLD_CURVE_MIN_FREQUENCY_HZ,
         THRESHOLD_CURVE_MAX_FREQUENCY_HZ,
     );
     let center_ln = center_frequency.ln();
-    let (intercept, curve) = fit_quadratic_fixed_center_slope(&samples, center_ln, fixed_slope)?;
-    let points = fit_residual_points(&samples, center_ln, intercept, fixed_slope, curve);
+    let (intercept, curve) = fit_quadratic_fixed_center_slope(samples, center_ln, fixed_slope)?;
+    let points = fit_residual_points(samples, center_ln, intercept, fixed_slope, curve);
 
     Some(MatchCurveFit {
         intercept,
@@ -281,18 +289,20 @@ fn fit_average_curve(
     spectrum_count: u64,
     downwards_offset_db: f32,
 ) -> Option<MatchCurveFit> {
-    let samples = collect_fit_samples(
+    let mut samples = Vec::new();
+    collect_fit_samples(
         ln_freqs,
         magnitude_sums,
         spectrum_count,
         downwards_offset_db,
+        &mut samples,
     )?;
     let center_ln = mean_ln_frequency(&samples).clamp(
         THRESHOLD_CURVE_MIN_FREQUENCY_HZ.ln(),
         THRESHOLD_CURVE_MAX_FREQUENCY_HZ.ln(),
     );
     let (intercept, slope, curve) = fit_quadratic(&samples, center_ln)?;
-    let points = fit_residual_points(&samples, center_ln, intercept, slope, curve);
+    let points = fit_residual_points(&mut samples, center_ln, intercept, slope, curve);
 
     Some(MatchCurveFit {
         intercept,
@@ -308,12 +318,13 @@ fn collect_fit_samples(
     magnitude_sums: &[f64],
     spectrum_count: u64,
     downwards_offset_db: f32,
-) -> Option<Vec<FitSample>> {
+    samples: &mut Vec<FitSample>,
+) -> Option<()> {
+    samples.clear();
     if spectrum_count == 0 {
         return None;
     }
 
-    let mut samples = Vec::new();
     let count = spectrum_count as f64;
     for (&ln_freq, &magnitude_sum) in ln_freqs.iter().zip(magnitude_sums).skip(1) {
         let frequency = ln_freq.exp();
@@ -336,6 +347,7 @@ fn collect_fit_samples(
         samples.push(FitSample {
             ln_freq,
             target_db: average_db,
+            residual_db: 0.0,
         });
     }
 
@@ -343,13 +355,15 @@ fn collect_fit_samples(
         return None;
     }
 
-    Some(samples)
+    Some(())
 }
 
 #[derive(Debug, Clone, Copy)]
-struct FitSample {
+pub(crate) struct FitSample {
     ln_freq: f32,
     target_db: f32,
+    /// What the base curve leaves over
+    residual_db: f32,
 }
 
 #[cfg(test)]
@@ -468,35 +482,30 @@ fn solve_3x3(mut matrix: [[f64; 3]; 3], mut rhs: [f64; 3]) -> Option<[f64; 3]> {
 }
 
 fn fit_residual_points(
-    samples: &[FitSample],
+    samples: &mut [FitSample],
     center_ln: f32,
     intercept: f32,
     slope: f32,
     curve: f32,
 ) -> [CurvePoint; MAX_THRESHOLD_CURVE_POINTS] {
     let mut points = [CurvePoint::default(); MAX_THRESHOLD_CURVE_POINTS];
-    let residuals: Vec<(f32, f32)> = samples
-        .iter()
-        .map(|sample| {
-            let x = sample.ln_freq - center_ln;
-            (
-                sample.ln_freq,
-                sample.target_db - (intercept + (slope * x) + (curve * x * x)),
-            )
-        })
-        .collect();
+    for sample in samples.iter_mut() {
+        let x = sample.ln_freq - center_ln;
+        sample.residual_db = sample.target_db - (intercept + (slope * x) + (curve * x * x));
+    }
 
-    let max_base_residual = residuals
+    let max_base_residual = samples
         .iter()
-        .map(|(_, residual)| residual.abs())
+        .map(|sample| sample.residual_db.abs())
         .fold(0.0f32, f32::max);
     if max_base_residual <= MAX_FIT_RESIDUAL_DB {
         return points;
     }
 
-    let mut selected: Vec<(f32, f32)> = Vec::new();
-    for point in &mut points {
-        let Some((ln_freq, offset_db)) = strongest_residual(&residuals, &selected) else {
+    let mut selected = [0.0f32; MAX_THRESHOLD_CURVE_POINTS];
+    for (num_selected, point) in points.iter_mut().enumerate() {
+        let Some((ln_freq, offset_db)) = strongest_residual(samples, &selected[..num_selected])
+        else {
             break;
         };
 
@@ -504,8 +513,7 @@ fn fit_residual_points(
             break;
         }
 
-        selected.push((ln_freq, offset_db));
-        selected.sort_by(|(left_ln, _), (right_ln, _)| left_ln.total_cmp(right_ln));
+        selected[num_selected] = ln_freq;
         *point = CurvePoint {
             enabled: true,
             frequency: ln_freq.exp().clamp(
@@ -522,12 +530,13 @@ fn fit_residual_points(
     points
 }
 
-fn strongest_residual(residuals: &[(f32, f32)], selected: &[(f32, f32)]) -> Option<(f32, f32)> {
-    residuals
+/// Frequency and residual. `selected` are the frequencies that have a node already.
+fn strongest_residual(samples: &[FitSample], selected: &[f32]) -> Option<(f32, f32)> {
+    samples
         .iter()
-        .copied()
+        .map(|sample| (sample.ln_freq, sample.residual_db))
         .filter(|(ln_freq, _)| {
-            selected.iter().all(|(selected_ln_freq, _)| {
+            selected.iter().all(|selected_ln_freq| {
                 (ln_freq - selected_ln_freq).abs() >= MIN_NODE_DISTANCE_LN
             })
         })
@@ -594,7 +603,10 @@ mod tests {
         let center = 1_000.0f32;
         let sums = sums_from_db(&ln_freqs, |ln_freq| -24.0 + ((ln_freq - center.ln()) * 4.0));
 
-        let fit = fit_average_curve_constrained(&ln_freqs, &sums, 1, 0.0, center, 1.5).unwrap();
+        let mut samples = Vec::new();
+        let fit =
+            fit_average_curve_constrained(&ln_freqs, &sums, 1, 0.0, center, 1.5, &mut samples)
+                .unwrap();
 
         assert!((fit.slope - 1.5).abs() < 1.0e-6);
         assert!((fit.center_frequency - center).abs() < 1.0e-3);
@@ -610,8 +622,10 @@ mod tests {
             -21.0 + (2.0 * x) + (1.25 * x * x)
         });
 
+        let mut samples = Vec::new();
         let fit =
-            fit_average_curve_constrained(&ln_freqs, &sums, 1, 0.0, fixed_center, 2.0).unwrap();
+            fit_average_curve_constrained(&ln_freqs, &sums, 1, 0.0, fixed_center, 2.0, &mut samples)
+                .unwrap();
 
         assert!((fit.center_frequency - fixed_center).abs() < 1.0e-3);
         assert!((fit.slope - 2.0).abs() < 1.0e-6);
@@ -628,7 +642,10 @@ mod tests {
             -18.0 + (slope * x) + (curve * x * x)
         });
 
-        let fit = fit_average_curve_constrained(&ln_freqs, &sums, 1, 0.0, center, slope).unwrap();
+        let mut samples = Vec::new();
+        let fit =
+            fit_average_curve_constrained(&ln_freqs, &sums, 1, 0.0, center, slope, &mut samples)
+                .unwrap();
 
         assert!((fit.intercept + 18.0).abs() < 1.0e-3);
         assert!((fit.curve - curve).abs() < 1.0e-3);
