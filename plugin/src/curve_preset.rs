@@ -3,6 +3,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+#[cfg(not(target_os = "emscripten"))]
 use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
 
@@ -12,6 +13,7 @@ use crate::curve::{
 };
 
 const PRESET_FORMAT_VERSION: u32 = 1;
+#[cfg(not(target_os = "emscripten"))]
 const USER_PRESET_FOLDER: &str = "curve-presets";
 
 const THRESHOLD_MIN_DB: f32 = -100.0;
@@ -226,6 +228,9 @@ impl TryFrom<UserCurvePresetFile> for CurvePreset {
 }
 
 pub(crate) fn user_preset_dir() -> Option<PathBuf> {
+    #[cfg(target_os = "emscripten")]
+    return Some(crate::messages::PRESET_FOLDER.into());
+    #[cfg(not(target_os = "emscripten"))]
     ProjectDirs::from("de", "Polarity-Music", "Polarity-SC-Dark")
         .map(|dirs| dirs.config_dir().join(USER_PRESET_FOLDER))
 }

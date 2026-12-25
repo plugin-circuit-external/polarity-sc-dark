@@ -1,11 +1,15 @@
+#[cfg(not(target_os = "emscripten"))]
 use std::path::PathBuf;
 use std::sync::Arc;
+#[cfg(not(target_os = "emscripten"))]
 use std::thread;
 
 use atomic_refcell::AtomicRefCell;
 use nih_plug_vizia::vizia::prelude::*;
 
-use crate::frozen_ir::{write_frozen_ir_wav, FrozenIrData};
+#[cfg(not(target_os = "emscripten"))]
+use crate::frozen_ir::write_frozen_ir_wav;
+use crate::frozen_ir::FrozenIrData;
 
 /// Exports the current frozen compressor snapshot as a WAV IR file.
 pub struct ExportIrButton {
@@ -67,6 +71,9 @@ fn start_export(frozen_ir_data: Arc<AtomicRefCell<triple_buffer::Output<FrozenIr
         return;
     }
 
+    #[cfg(target_os = "emscripten")]
+    crate::page::download_ir(&snapshot);
+    #[cfg(not(target_os = "emscripten"))]
     thread::Builder::new()
         .name(String::from("polarity-ir-export"))
         .spawn(move || {
@@ -78,6 +85,7 @@ fn start_export(frozen_ir_data: Arc<AtomicRefCell<triple_buffer::Output<FrozenIr
 /// Opens a save dialog and writes the passed frozen snapshot to a WAV file. Returns
 /// the chosen path on success, `None` when the user cancels, or an error message on
 /// failure.
+#[cfg(not(target_os = "emscripten"))]
 fn export_current_snapshot(snapshot: FrozenIrData) -> Result<Option<PathBuf>, String> {
     let Some(path) = rfd::FileDialog::new()
         .add_filter("Wave", &["wav"])

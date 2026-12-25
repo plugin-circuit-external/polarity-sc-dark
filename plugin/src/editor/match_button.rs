@@ -75,17 +75,18 @@ impl View for MatchButton {
                 let runtime = self.match_runtime.clone();
                 cx.spawn(move |proxy| {
                     let deadline = Instant::now() + Duration::from_secs(15);
-                    loop {
+                    let mut proxy = proxy.clone();
+                    super::poll(move || {
                         if let Some(result) = runtime.take_finished_result() {
                             let _ = proxy.emit(MatchEvent::Result(result));
-                            return;
+                            return true;
                         }
                         if Instant::now() >= deadline {
                             let _ = proxy.emit(MatchEvent::Result(MatchResult::Failed));
-                            return;
+                            return true;
                         }
-                        std::thread::sleep(Duration::from_millis(100));
-                    }
+                        false
+                    });
                 });
             }
             _ => {}

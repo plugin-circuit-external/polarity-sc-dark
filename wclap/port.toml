@@ -1,0 +1,11 @@
+title = "Polarity SC Dark"
+description = "Spectral compressor that evens out each frequency band, or matches it to a sidechain"
+authors = ["Robbert van der Helm", "Robert Polarity Agthe"]
+license = "GPL-3.0-or-later"
+homepage = "https://polarity.productions/polarity-sc/"
+version = "0.5.4" # of plugin/Cargo.toml, the original has no tags
+
+[upstream]
+repository = "https://github.com/polarity/plugin.nih.polarity-sc-dark"
+commit = "cc990a190545c515b590b05d5e0f4cdcae175b5b"
+changes = "Built for WebAssembly, with the editor as a separate web module."

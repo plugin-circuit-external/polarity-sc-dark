@@ -29,9 +29,18 @@ use triple_buffer::TripleBuffer;
 mod analyzer;
 mod compressor_bank;
 mod curve;
+#[cfg(not(target_os = "wasi"))]
 mod curve_preset;
 mod dry_wet_mixer;
+// In a web host the editor is a program of its own, see wclap/NOTES.md
+#[cfg_attr(target_os = "wasi", path = "../../wclap/src/module.rs")]
 mod editor;
+#[cfg(target_family = "wasm")]
+#[path = "../../wclap/src/messages.rs"]
+mod messages;
+#[cfg(target_os = "emscripten")]
+#[path = "../../wclap/src/page.rs"]
+mod page;
 mod frozen_ir;
 mod match_curve;
 mod match_level;
@@ -773,6 +782,7 @@ impl ClapPlugin for SpectralCompressor {
     ];
 }
 
+#[cfg(not(target_family = "wasm"))]
 impl Vst3Plugin for SpectralCompressor {
     const VST3_CLASS_ID: [u8; 16] = VST3_CLASS_ID_BYTES;
     const VST3_SUBCATEGORIES: &'static [Vst3SubCategory] = &[
@@ -783,4 +793,5 @@ impl Vst3Plugin for SpectralCompressor {
 }
 
 nih_export_clap!(SpectralCompressor);
+#[cfg(not(target_family = "wasm"))]
 nih_export_vst3!(SpectralCompressor);

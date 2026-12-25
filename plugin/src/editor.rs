@@ -20,7 +20,9 @@ use nih_plug::prelude::*;
 use nih_plug_vizia::vizia::prelude::*;
 use nih_plug_vizia::widgets::*;
 use nih_plug_vizia::{assets, create_vizia_editor, ViziaState, ViziaTheming};
-use std::path::{Path, PathBuf};
+#[cfg(not(target_os = "emscripten"))]
+use std::path::Path;
+use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
@@ -103,6 +105,14 @@ impl ExportUiModel {
         params: Arc<SpectralCompressorParams>,
         gui_context: Arc<dyn GuiContext>,
     ) {
+        #[cfg(target_os = "emscripten")]
+        cx.spawn(|proxy| {
+            let mut proxy = proxy.clone();
+            crate::page::on_frozen_ir(move || {
+                let _ = proxy.emit(RawParamEvent::ParametersChanged);
+            });
+        });
+
         let can_export = Self::read_can_export(&frozen_ir_data);
         let loaded_presets = load_curve_presets();
         for warning in &loaded_presets.warnings {
@@ -292,6 +302,14 @@ impl Model for ExportUiModel {
                     };
 
                     self.status_text = String::from("Choose preset name...");
+                    #[cfg(target_os = "emscripten")]
+                    cx.spawn(move |proxy| {
+                        let mut proxy = proxy.clone();
+                        crate::page::ask_preset_path(&dir, move |path| {
+                            let _ = proxy.emit(CurvePresetEvent::SaveDialogFinished(path));
+                        });
+                    });
+                    #[cfg(not(target_os = "emscripten"))]
                     cx.spawn(move |proxy| {
                         let path = prompt_for_curve_preset_path(&dir);
                         let _ = proxy.emit(CurvePresetEvent::SaveDialogFinished(path));
@@ -574,12 +592,29 @@ impl ExportUiModel {
     }
 }
 
+/// Calls `is_done` every 100 ms on this thread, until it returns true.
+#[cfg(not(target_os = "emscripten"))]
+fn poll(mut is_done: impl FnMut() -> bool) {
+    while !is_done() {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
+/// A web page has one thread, which must not wait: this comes back at once.
+#[cfg(target_os = "emscripten")]
+fn poll(mut is_done: impl FnMut() -> bool + 'static) {
+    wclap_nih::page::every_frame(move || !is_done());
+}
+
 /// Creates the default persisted editor window state.
 pub(crate) fn default_state() -> Arc<ViziaState> {
     ViziaState::new(move || (GUI_WIDTH, GUI_HEIGHT))
 }
 
 pub(crate) fn create(editor_state: Arc<ViziaState>, editor_data: Data) -> Option<Box<dyn Editor>> {
+    #[cfg(target_os = "emscripten")]
+    let editor_data = crate::page::connect(editor_data);
+
     create_vizia_editor(
         editor_state,
         ViziaTheming::Custom,
@@ -674,12 +709,16 @@ fn header_bar(cx: &mut Context) {
                     // ultimately calls `ShellExecuteW`, which can hang or crash
                     // when invoked from a plugin host's UI thread (COM apartment
                     // mismatches, reentrant message pumping, etc.).
-                    std::thread::spawn(move || {
+                    let open_url = move || {
                         let result = open::that(url);
                         if cfg!(debug_assertions) && result.is_err() {
                             nih_debug_assert_failure!("Failed to open web browser: {:?}", result);
                         }
-                    });
+                    };
+                    #[cfg(target_os = "emscripten")]
+                    open_url();
+                    #[cfg(not(target_os = "emscripten"))]
+                    std::thread::spawn(open_url);
                 });
             Label::new(cx, SpectralCompressor::VERSION).class("version-label");
         })
@@ -932,6 +971,7 @@ fn curve_preset_picklist(cx: &mut Context) {
     });
 }
 
+#[cfg(not(target_os = "emscripten"))]
 fn prompt_for_curve_preset_path(dir: &Path) -> Option<PathBuf> {
     if let Err(err) = std::fs::create_dir_all(dir) {
         nih_log!(

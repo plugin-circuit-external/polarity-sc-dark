@@ -1,5 +1,7 @@
 # Polarity-SC-Dark
 
+This fork is a modified version: it adds a WebAssembly build ([WebCLAP](https://github.com/WebCLAP)) of [Polarity-SC-Dark](https://github.com/polarity/plugin.nih.polarity-sc-dark), see [wclap/NOTES.md](wclap/NOTES.md). It is not an official build. The licence is the original's, GPL-3.0-or-later.
+
 Polarity-SC-Dark is an FFT-based spectral compressor built on top of a
 vendored NIH-plug snapshot. The repository is organized as a plugin project
 first: the product crate lives in `plugin/`, and the framework crates it

@@ -1,0 +1,33 @@
+# The plugin for WebAssembly. circuit-forge puts in the folders and patches (docs/nih-plug.md there). The versions
+# are those of the original's Cargo.lock.
+[package]
+name = "polarity_sc_dark"
+version = "0.5.4"
+edition = "2021"
+license = "GPL-3.0-or-later"
+homepage = "https://polarity.productions/polarity-sc/"
+
+[lib]
+path = "@PORT@/plugin/src/lib.rs"
+crate-type = ["staticlib"]
+
+[dependencies]
+nih_plug = { path = "@CRATES@/nih_plug", default-features = false }
+nih_plug_vizia = { package = "wclap_nih_vizia", path = "@CRATES@/wclap_nih_plug_vizia" }
+wclap_nih = { path = "@CRATES@/wclap_nih" }
+realfft = "3.0"
+hound = "3.5"
+atomic_float = "0.1"
+atomic_refcell = "0.1"
+crossbeam = "0.8"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+triple_buffer = "6.2"
+
+[target.'cfg(target_os = "emscripten")'.dependencies]
+open = { package = "wclap_nih_open", path = "@CRATES@/open" }
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+panic = "abort"
