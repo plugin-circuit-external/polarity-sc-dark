@@ -26,6 +26,7 @@ and load in each other.
 - **Presets are kept by the host's plugin folder, not by the browser.** Without one, they last as long as the plugin does.
 - "Export IR" downloads `polarity-sc-dark-freeze-ir.wav` instead of asking for a place.
 - "Save" for a curve preset asks for a name in the editor. Names that a file can't have are refused, a taken one has to be confirmed.
+- Names of curve presets in Japanese or with emoji work, but the menu shows boxes for them: the editor only has Noto Sans.
 
 `process` doesn't allocate: counted in the module with the editor open, in the three modes, with moving parameters, changes of the FFT window, Freeze and
 both matches.
@@ -40,7 +41,9 @@ Not tested: the page in a native host, touch, pasting in Firefox.
 - `editor.rs`, `export_ir_button.rs`, `curve_preset.rs`: a name dialog, a download and a folder in memory in place of the desktop's.
 - `match_curve.rs`: the fit at the end of curve matching allocated on the audio thread, in the original too. It uses a buffer made beforehand, the results are
   identical to the bit (2873 random spectra).
+- `lib.rs`: the FFT plan goes by the window size that the buffers have. The parameter was read twice in a block, and a state loaded in between, which the
+  original allows too, ended the plugin.
 - New are this folder, `.github/workflows/wclap.yml` and a line in the README. The original's workflow, which would run on every push, and
   its texts are gone.
 
-Native builds are as before, but for `match_curve.rs`. NIH-plug, VIZIA, baseview and femtovg are patched by the kit when it builds, not here.
+Native builds differ from the original in `match_curve.rs` and `lib.rs`. NIH-plug, VIZIA, baseview and femtovg are patched by the kit when it builds, not here.

@@ -466,9 +466,10 @@ impl Plugin for SpectralCompressor {
 
         if process_active {
             // These plans have already been made so we can switch between
-            // versions without reallocating.
-            let fft_plan = &mut self.plan_for_order
-                [self.params.global.window_size_order.value() as usize - MIN_WINDOW_ORDER];
+            // versions without reallocating. The parameter may have changed since the buffers got
+            // their size above, loading a state doesn't wait for this function.
+            let fft_plan =
+                &mut self.plan_for_order[window_size.trailing_zeros() as usize - MIN_WINDOW_ORDER];
             let num_bins = self.complex_fft_buffer.len();
             // The Hann window function spreads the DC signal out slightly, so we'll clear all
             // 0-20 Hz bins for this. With small window sizes you probably don't want this as it
