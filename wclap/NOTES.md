@@ -43,6 +43,8 @@ Not tested: the page in a native host, touch, pasting in Firefox.
   identical to the bit (2873 random spectra).
 - `lib.rs`: the FFT plan goes by the window size that the buffers have. The parameter was read twice in a block, and a state loaded in between, which the
   original allows too, ended the plugin.
+- `lib.rs`: infinite and NaN samples count as silence, also when an extreme gain makes them. One of them ended the original with compression on, and
+  changed its level for good without. Sound without them is the same to the bit.
 - New are this folder, `.github/workflows/wclap.yml` and a line in the README. The original's workflow, which would run on every push, and
   its texts are gone.
 

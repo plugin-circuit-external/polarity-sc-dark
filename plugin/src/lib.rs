@@ -422,6 +422,12 @@ impl Plugin for SpectralCompressor {
         aux: &mut AuxiliaryBuffers,
         context: &mut impl ProcessContext<Self>,
     ) -> ProcessStatus {
+        // Infinity and NaN would spread to every bin and stay in the envelope followers
+        silence_non_finite_samples(buffer);
+        for sidechain in aux.inputs.iter_mut() {
+            silence_non_finite_samples(sidechain);
+        }
+
         // If the window size has changed since the last process call, reset the buffers and chance
         // our latency. All of these buffers already have enough capacity so this won't allocate.
         let window_size = self.window_size();
@@ -637,6 +643,7 @@ fn process_stft_main(
         .r2c_plan
         .process_with_scratch(real_fft_buffer, complex_fft_buffer, &mut [])
         .expect("real-time forward FFT failed; buffer sizes are expected to match");
+    silence_overflown_spectrum(complex_fft_buffer);
 
     // This is where the magic happens
     compressor_bank.process(
@@ -650,18 +657,45 @@ fn process_stft_main(
     compressor_bank.publish_analyzer_if_needed();
 
     // Inverse FFT back into the scratch buffer. This will be added to a ring buffer
-    // which gets written back to the host at a one block delay.
-    config
-        .fft_plan
-        .c2r_plan
-        .process_with_scratch(complex_fft_buffer, real_fft_buffer, &mut [])
-        .expect("real-time inverse FFT failed; buffer sizes are expected to match");
+    // which gets written back to the host at a one block delay. This only fails when an extreme gain
+    // made the DC or Nyquist bin infinite or NaN. The samples are then not finite either.
+    let result = config.fft_plan.c2r_plan.process_with_scratch(
+        complex_fft_buffer,
+        real_fft_buffer,
+        &mut [],
+    );
+    if result.is_err() || !real_fft_buffer.iter().all(|sample| sample.is_finite()) {
+        real_fft_buffer.fill(0.0);
+    }
 
     // Apply the window function once more to reduce time domain aliasing. The synthesis gain
     // compensates for the squared Hann window that would be applied if we didn't do any processing
     // at all as well as the FFT+IFFT itself.
     for (sample, window_sample) in real_fft_buffer.iter_mut().zip(config.window_function) {
         *sample *= window_sample * config.synthesis_gain;
+    }
+}
+
+/// Replaces infinite and NaN samples by silence.
+fn silence_non_finite_samples(buffer: &mut Buffer) {
+    for channel in buffer.as_slice() {
+        for sample in channel.iter_mut() {
+            if !sample.is_finite() {
+                *sample = 0.0;
+            }
+        }
+    }
+}
+
+/// Clears a spectrum with numbers too large for `f32`, which only absurdly loud samples lead to. The
+/// limit is below the largest number so that the magnitudes are finite, too.
+fn silence_overflown_spectrum(bins: &mut [Complex32]) {
+    const LIMIT: f32 = f32::MAX / 2.0;
+    if !bins
+        .iter()
+        .all(|bin| bin.re.abs() < LIMIT && bin.im.abs() < LIMIT)
+    {
+        bins.fill(Complex32::default());
     }
 }
 
@@ -763,6 +797,7 @@ fn process_stft_sidechain(
         .r2c_plan
         .process_with_scratch(real_fft_buffer, complex_fft_buffer, &mut [])
         .unwrap();
+    silence_overflown_spectrum(complex_fft_buffer);
     compressor_bank.process_sidechain(complex_fft_buffer, channel_idx);
 }
 
